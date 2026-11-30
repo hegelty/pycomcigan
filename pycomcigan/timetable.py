@@ -125,7 +125,7 @@ def _validate_raw_timetable(grid):
             raise ValueError('invalid grade array')
         for class_index, classroom in enumerate(grade[1:], 1):
             if (not isinstance(classroom, list) or not classroom
-                    or type(classroom[0]) is not int or classroom[0] <= 0
+                    or type(classroom[0]) is not int or classroom[0] < 0
                     or len(classroom) <= classroom[0]):
                 raise ValueError('invalid class day structure')
             classes[grade_index, class_index] = classroom[0]
@@ -226,6 +226,12 @@ def _create_period_data(period: int, day: int, class_data: List,
         _decode_period_code(original_period_raw, subject_divisor)
     current_period, subject_idx, teacher_idx = \
         _decode_period_code(current_period_raw, subject_divisor)
+    original_subject, original_teacher = _resolve_period_names(
+        original_period, original_subject_idx, original_teacher_idx, subject_list, teacher_list
+    )
+    subject_name, teacher_name = _resolve_period_names(
+        current_period, subject_idx, teacher_idx, subject_list, teacher_list
+    )
 
     marked_as_replaced = (
         isinstance(current_period_raw, str) and
@@ -241,21 +247,9 @@ def _create_period_data(period: int, day: int, class_data: List,
     if replaced and original_period != 0:
         original_lecture = Lecture(
             period=period,
-            subject=subject_list[original_subject_idx]
-            if original_subject_idx < len(subject_list) else "",
-            teacher=teacher_list[original_teacher_idx]
-            if original_teacher_idx < len(teacher_list) else ""
+            subject=original_subject,
+            teacher=original_teacher
         )
-
-    # Get subject and teacher names with bounds checking
-    subject_name = ""
-    teacher_name = ""
-
-    if current_period != 0:
-        if subject_idx < len(subject_list):
-            subject_name = subject_list[subject_idx]
-        if teacher_idx < len(teacher_list):
-            teacher_name = teacher_list[teacher_idx]
 
     return TimeTableData(
         period=period,
@@ -264,6 +258,17 @@ def _create_period_data(period: int, day: int, class_data: List,
         replaced=replaced,
         original=original_lecture
     )
+
+
+def _resolve_period_names(code: int, subject_idx: int, teacher_idx: int,
+                          subjects: List[str], teachers: List[str]) -> Tuple[str, str]:
+    if code == 0:
+        return "", ""
+    if not 0 <= subject_idx < len(subjects):
+        raise ValueError("invalid timetable period subject index")
+    if not 0 <= teacher_idx < len(teachers):
+        raise ValueError("invalid timetable period teacher index")
+    return subjects[subject_idx], teachers[teacher_idx]
 
 
 def _decode_period_code(value, subject_divisor: int) -> Tuple[int, int, int]:

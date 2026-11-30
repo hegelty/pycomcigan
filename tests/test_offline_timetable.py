@@ -195,23 +195,28 @@ def test_decoded_data_replay_does_not_mutate_input_or_share_lesson_objects():
 
 
 @pytest.mark.parametrize('field_index', [5, 6], ids=['current', 'original'])
-@pytest.mark.parametrize('value', ['invalid', '>invalid', -1, '-1', True, 1.5, [], {}])
-def test_corrupt_period_codes_fail_in_public_replay_and_health_paths(field_index, value):
+@pytest.mark.parametrize('value,detail', [
+    *((value, 'code') for value in ['invalid', '>invalid', -1, '-1', True, 1.5, [], {}]),
+    (99001, 'subject index'),
+    (1999, 'teacher index'),
+])
+def test_corrupt_period_codes_fail_in_public_replay_and_health_paths(field_index, value, detail):
     protocol = parse_service_protocol(LEGACY_PAGE)
     codes = TimeTable._get_comcigan_codes(LEGACY_PAGE)
     data = sample(codes, False)
     data[codes[field_index]][1][1][1][1] = value
     payload = json.dumps(data)
-    with pytest.raises(ValueError, match='invalid timetable period code'):
+    match = f'invalid timetable period {detail}'
+    with pytest.raises(ValueError, match=match):
         TimeTable._from_response(payload, SCHOOL[0], SCHOOL[2], SCHOOL[3], codes, protocol)
-    with pytest.raises(ValueError, match='invalid timetable period code'):
+    with pytest.raises(ValueError, match=match):
         validate_timetable(data, SCHOOL, codes)
     with patch('pycomcigan.timetable.get_comcigan_response_for_codes',
                return_value=SimpleNamespace(text=LEGACY_PAGE)), \
          patch('pycomcigan.timetable.school_search', return_value=[SCHOOL]), \
          patch('pycomcigan.timetable.get_response_encoding',
                return_value=SimpleNamespace(text=payload)), \
-         pytest.raises(ValueError, match='invalid timetable period code'):
+         pytest.raises(ValueError, match=match):
         TimeTable(SCHOOL[2], school_code=SCHOOL[3])
 
 
@@ -226,6 +231,36 @@ def test_legacy_empty_period_sentinels_are_preserved(value):
     assert (lesson.period, lesson.subject, lesson.teacher, lesson.replaced, lesson.original) == (
         3, '', '', False, None
     )
+
+
+@pytest.mark.parametrize('only_empty', [False, True], ids=['mixed', 'all-empty'])
+def test_explicit_zero_day_class_preserves_public_indexing(only_empty):
+    codes = TimeTable._get_comcigan_codes(LEGACY_PAGE)
+    data = sample(codes, False)
+    for field in codes[5:7]:
+        if only_empty:
+            data[field][1][1] = [0]
+        else:
+            data[field][1].insert(1, [0])
+
+    with patch('pycomcigan.timetable.get_comcigan_response_for_codes',
+               return_value=SimpleNamespace(text=LEGACY_PAGE)), \
+         patch('pycomcigan.timetable.school_search', return_value=[SCHOOL]), \
+         patch('pycomcigan.timetable.get_response_encoding',
+               return_value=SimpleNamespace(text=json.dumps(data))):
+        table = TimeTable(SCHOOL[2], school_code=SCHOOL[3])
+
+    assert table.timetable[1][1] == [[]]
+    if only_empty:
+        with pytest.raises(ValueError, match='empty timetable structure'):
+            validate_timetable(data, SCHOOL, codes)
+    else:
+        assert table.timetable[1][2][1][0].subject == 'subject B'
+        assert 'classes=2' in validate_timetable(data, SCHOOL, codes)
+
+    data[codes[6]][1][1] = [1, [0]]
+    with pytest.raises(ValueError, match='inconsistent timetable class or day structure'):
+        validate_timetable(data, SCHOOL, codes)
 
 
 @pytest.mark.parametrize('current,original,expected', [
